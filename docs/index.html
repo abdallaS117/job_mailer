@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Job Mailer</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--b:#d9dde3;--t:#1c2330;--m:#677082;--a:#2557d6;--ok:#17803d;--er:#c0352b}
+@media(prefers-color-scheme:dark){:root{--bg:#12151b;--card:#1b2029;--b:#2d3441;--t:#e6e9ef;--m:#8c95a6;--a:#6b94ff;--ok:#4cc77a;--er:#ff7b72}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:24px;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+h1{grid-column:1/-1;margin:0;font-size:22px}
+.card{background:var(--card);border:1px solid var(--b);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:8px}
+.full{grid-column:1/-1}
+label{font-weight:600;font-size:13px}
+input,textarea{width:100%;padding:9px 10px;border:1px solid var(--b);border-radius:6px;background:var(--bg);color:var(--t);font:inherit}
+textarea{resize:vertical;min-height:120px}#body{min-height:340px}#emails{min-height:340px;font-family:ui-monospace,monospace;font-size:13px}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.row>*{flex:1}
+small,.m{color:var(--m);font-size:13px}
+button{padding:11px 20px;border:0;border-radius:7px;background:var(--a);color:#fff;font:600 15px inherit;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}button.sec{background:transparent;color:var(--a);border:1px solid var(--a);padding:7px 12px;font-size:13px}
+.chk{display:flex;gap:8px;align-items:center;font-weight:400}.chk input{width:auto}
+#log{max-height:240px;overflow:auto;font:13px ui-monospace,monospace}
+.ok{color:var(--ok)}.er{color:var(--er)}.bar{height:6px;background:var(--b);border-radius:3px;overflow:hidden}.bar div{height:100%;width:0;background:var(--a);transition:width .3s}
+</style></head><body><main>
+<h1>📨 Job Mailer <small>— sends from your Gmail</small></h1>
+
+<div class="card full" id="setbox">
+  <label>Connection <small>(one-time setup — see README; saved only in this browser)</small></label>
+  <div class="row"><input id="url" placeholder="Apps Script web app URL (https://script.google.com/macros/s/.../exec)">
+  <input id="token" type="password" placeholder="Secret token" autocomplete="off"></div>
+</div>
+
+<div class="card full"><label for="subject">Subject</label><input id="subject"></div>
+
+<div class="card"><label for="body">Mail body</label><textarea id="body"></textarea></div>
+<div class="card"><label for="emails">Recipients <small>(one or many — separated by newline, comma or space)</small></label>
+  <textarea id="emails" placeholder="hr@company.com&#10;jobs@other.com"></textarea>
+  <div class="m" id="count"></div></div>
+
+<div class="card full">
+  <div class="row">
+    <div><label for="cv">CV file name in your Google Drive</label><input id="cv"></div>
+    <div style="flex:0 0 140px"><label for="delay">Delay between mails (s)</label><input id="delay" type="number" min="0" value="5"></div>
+  </div>
+  <label class="chk"><input type="checkbox" id="attach" checked> Attach CV</label>
+  <small>Every recipient gets their own separate mail — nobody sees the other addresses.</small>
+</div>
+
+<div class="card full">
+  <div class="row" style="flex-wrap:nowrap"><button id="send">Send</button><span class="m" id="status" style="flex:3"></span></div>
+  <div class="bar"><div id="prog"></div></div>
+  <div id="log"></div>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const DEF_SUBJECT="Application for Senior Mobile & Frontend Developer Position";
+const DEF_BODY=`Dear Hiring Team,
+
+I hope you are doing well.
+
+I am writing to express my interest in the Senior Mobile & Frontend Developer position.
+
+With over 5 years of professional experience in software development, I specialize in building scalable, high-performance applications across iOS, Android, and the web using Flutter, Dart, React, and TypeScript.
+
+Throughout my career, I have contributed to delivering production applications serving over 100K users, implementing Clean Architecture, optimizing application performance, and building automated CI/CD pipelines. I also bring experience in technical leadership, code reviews, and mentoring development teams.
+
+Please find my CV attached for your consideration. I would welcome the opportunity to discuss how my technical expertise and experience could add value to your team.
+
+Thank you for your time and consideration.
+
+Best regards,
+Abdalla Samir
+Senior Mobile & Frontend Developer
++20 121 135 8298
+abdallahsamirhussain@gmail.com
+LinkedIn: linkedin.com/in/abdalla-samir-a01421292`;
+const EMAIL_RE=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+let sentBefore=new Set();
+const store=(k,v)=>localStorage.setItem("jm_"+k,v), load=(k,d)=>localStorage.getItem("jm_"+k)??d;
+
+function parse(){
+  const seen=new Map(),bad=[];
+  for(const t of $("emails").value.split(/[\s,;]+/).filter(Boolean)){
+    if(!EMAIL_RE.test(t)){bad.push(t);continue}
+    seen.set(t.toLowerCase(),t);
+  }
+  return {list:[...seen.values()],bad};
+}
+function updateCount(){
+  const {list,bad}=parse(); const dup=list.filter(e=>sentBefore.has(e.toLowerCase()));
+  $("count").textContent=`${list.length} valid`+(bad.length?` · ${bad.length} invalid ignored (${bad.slice(0,3).join(", ")})`:"")+(dup.length?` · ⚠ ${dup.length} already emailed before`:"");
+  $("send").textContent=list.length>1?`Send ${list.length} separate mails`:"Send";
+}
+for(const k of ["subject","body","emails","cv","delay"]){
+  $(k).value=load(k,{subject:DEF_SUBJECT,body:DEF_BODY}[k]??"");
+  $(k).addEventListener("input",()=>{store(k,$(k).value);if(k==="emails")updateCount()});
+}
+sentBefore=new Set(JSON.parse(load("sent","[]")));updateCount();
+for(const k of ["url","token"]){$(k).value=load(k,"");$(k).addEventListener("input",()=>store(k,$(k).value.trim()))}
+if(!$("cv").value)$("cv").value="Abdalla_Samir_Mobile_Frontend_Developer_CV.pdf";
+function line(cls,t){const d=document.createElement("div");d.className=cls;d.textContent=t;$("log").prepend(d)}
+$("send").onclick=async()=>{
+  const {list}=parse();
+  if(!list.length)return alert("Add at least one valid email.");
+  const dup=list.filter(e=>sentBefore.has(e.toLowerCase()));
+  let msg=`Send ${list.length} separate mail(s) with subject:\n"${$("subject").value}"?`;
+  if(dup.length)msg+=`\n\n⚠ ${dup.length} of them were already emailed before.`;
+  if(!confirm(msg))return;
+  $("send").disabled=true;$("log").textContent="";$("prog").style.width="0";$("status").textContent="Connecting to Gmail…";
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));let ok=0,bad=0;
+  try{
+    if(!$("url").value||!$("token").value)throw new Error("Fill in the Apps Script URL and secret token first.");
+    for(let i=0;i<list.length;i++){
+      const to=list[i];
+      try{
+        const r=await fetch($("url").value,{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({token:$("token").value,to,subject:$("subject").value,body:$("body").value,cv:$("attach").checked?$("cv").value:""})});
+        const j=await r.json();if(!j.ok)throw new Error(j.error||"failed");
+        ok++;sentBefore.add(to.toLowerCase());store("sent",JSON.stringify([...sentBefore]));line("ok","✓ sent → "+to);
+      }catch(e){bad++;line("er","✗ failed → "+to+" — "+e.message)}
+      $("prog").style.width=((i+1)/list.length*100)+"%";$("status").textContent=`${i+1}/${list.length}…`;
+      if(i<list.length-1)await sleep(Math.max(0,+$("delay").value)*1000);
+    }
+    $("status").textContent=`Done — sent ${ok}, failed ${bad}`;
+  }catch(e){$("status").textContent="Error: "+e.message;line("er",e.message)}
+  $("send").disabled=false;updateCount();
+};
+</script></body></html>
