@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><base target="_top">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--b:#d9dde3;--t:#1c2330;--m:#677082;--a:#2557d6;--ok:#17803d;--er:#c0352b;--warn:#a86400}
+@media(prefers-color-scheme:dark){:root{--bg:#12151b;--card:#1b2029;--b:#2d3441;--t:#e6e9ef;--m:#8c95a6;--a:#6b94ff;--ok:#4cc77a;--er:#ff7b72;--warn:#e0a640}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:24px;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+header{grid-column:1/-1;display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px}
+h1{margin:0;font-size:22px}
+.card{background:var(--card);border:1px solid var(--b);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:8px}
+.full{grid-column:1/-1}
+label{font-weight:600;font-size:13px}
+input,textarea{width:100%;padding:9px 10px;border:1px solid var(--b);border-radius:6px;background:var(--bg);color:var(--t);font:inherit}
+textarea{resize:vertical}#body{min-height:340px}#emails{min-height:340px;font-family:ui-monospace,monospace;font-size:13px}
+.row{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}.row>div{flex:1;display:flex;flex-direction:column;gap:6px}
+small,.m{color:var(--m);font-size:13px}.warn{color:var(--warn)}
+button{padding:11px 20px;border:0;border-radius:7px;background:var(--a);color:#fff;font:600 15px system-ui,sans-serif;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+button.sec{background:transparent;color:var(--a);border:1px solid var(--a);padding:6px 12px;font-size:13px}
+.chk{display:flex;gap:8px;align-items:center;font-weight:400}.chk input{width:auto}
+#log{max-height:260px;overflow:auto;font:13px ui-monospace,monospace}
+.ok{color:var(--ok)}.er{color:var(--er)}
+.bar{height:6px;background:var(--b);border-radius:3px;overflow:hidden}.bar div{height:100%;width:0;background:var(--a);transition:width .3s}
+</style></head><body><main>
+<header><h1>📨 Job Mailer</h1><span class="m" id="who">Loading…</span></header>
+
+<div class="card full">
+  <div class="row">
+    <div style="flex:0 0 240px"><label for="name">Your name (shown as sender)</label><input id="name" placeholder="Your Name"></div>
+    <div><label for="subject">Subject</label><input id="subject"></div>
+  </div>
+</div>
+
+<div class="card"><label for="body">Mail body</label><textarea id="body"></textarea>
+  <small>Saved to your Google account automatically.</small></div>
+<div class="card"><label for="emails">Recipients <small>(one or many — newline, comma or space)</small></label>
+  <textarea id="emails" placeholder="hr@company.com&#10;jobs@other.com"></textarea>
+  <div class="m" id="count"></div></div>
+
+<div class="card full">
+  <div class="row">
+    <div><label for="cv">CV (PDF)</label><input id="cv" type="file" accept=".pdf,.doc,.docx"></div>
+    <div style="flex:0 0 160px"><label for="delay">Delay between mails (s)</label><input id="delay" type="number" min="0" value="5"></div>
+  </div>
+  <small>Every recipient gets their own separate mail — nobody sees the other addresses. Gmail allows about 100 recipients a day from this app.</small>
+</div>
+
+<div class="card full">
+  <div class="row" style="align-items:center"><button id="send" disabled>Send</button><span class="m" id="status" style="flex:3"></span>
+    <button class="sec" id="clear" title="Forget which addresses you already emailed">Reset sent history</button></div>
+  <div class="bar"><div id="prog"></div></div>
+  <div id="log"></div>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const DEF_SUBJECT="Application for [Position] Position";
+const DEF_BODY=`Dear Hiring Team,
+
+I hope you are doing well.
+
+I am writing to express my interest in the [Position] position.
+
+[A few lines about your experience and skills.]
+
+Please find my CV attached for your consideration. I would welcome the opportunity to discuss how my experience could add value to your team.
+
+Thank you for your time and consideration.
+
+Best regards,
+[Your Name]
+[Phone]
+[LinkedIn]`;
+const EMAIL_RE=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+let sentBefore=new Set(), quota=0, cv=null;
+
+// google.script.run as a promise
+const call=(fn,...a)=>new Promise((res,rej)=>google.script.run.withSuccessHandler(res).withFailureHandler(rej)[fn](...a));
+
+function parse(){
+  const seen=new Map(),bad=[];
+  for(const t of $("emails").value.split(/[\s,;]+/).filter(Boolean)){
+    if(!EMAIL_RE.test(t)){bad.push(t);continue}
+    seen.set(t.toLowerCase(),t);
+  }
+  return {list:[...seen.values()],bad};
+}
+function updateCount(){
+  const {list,bad}=parse(); const dup=list.filter(e=>sentBefore.has(e.toLowerCase()));
+  let s=`${list.length} valid`;
+  if(bad.length)s+=` · ${bad.length} invalid ignored (${bad.slice(0,3).join(", ")})`;
+  if(dup.length)s+=` · ⚠ ${dup.length} already emailed before`;
+  if(list.length>quota)s+=` · ⚠ only ${quota} sends left today`;
+  $("count").textContent=s;
+  $("send").textContent=list.length>1?`Send ${list.length} separate mails`:"Send";
+}
+function renderWho(email){$("who").textContent=`Sending from ${email||"your Google account"} · ${quota} sends left today`}
+
+let saveTimer;
+function queueSave(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>call("saveTemplate",{name:$("name").value,subject:$("subject").value,body:$("body").value}).catch(()=>{}),800)}
+["name","subject","body"].forEach(k=>$(k).addEventListener("input",queueSave));
+$("emails").value=localStorage.getItem("jm_emails")||"";
+$("emails").addEventListener("input",()=>{try{localStorage.setItem("jm_emails",$("emails").value)}catch(e){}updateCount()});
+
+$("cv").addEventListener("change",()=>{
+  const f=$("cv").files[0];cv=null;if(!f)return;
+  if(f.size>15*1024*1024){alert("CV is too large (max 15 MB).");$("cv").value="";return}
+  const r=new FileReader();
+  r.onload=()=>{cv={name:f.name,mimeType:f.type||"application/pdf",base64:r.result.split(",")[1]}};
+  r.readAsDataURL(f);
+});
+
+let email="";
+call("getState").then(s=>{
+  email=s.email;quota=s.quota;sentBefore=new Set(s.sent);
+  $("name").value=s.name;$("subject").value=s.subject||DEF_SUBJECT;$("body").value=s.body||DEF_BODY;
+  renderWho(email);updateCount();$("send").disabled=false;
+}).catch(e=>{$("who").textContent="Error: "+e.message});
+
+function line(cls,t){const d=document.createElement("div");d.className=cls;d.textContent=t;$("log").prepend(d)}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+$("clear").onclick=async()=>{
+  if(!confirm("Forget the list of addresses you already emailed?"))return;
+  await call("clearSent");sentBefore=new Set();updateCount();
+};
+
+$("send").onclick=async()=>{
+  const {list}=parse();
+  if(!list.length)return alert("Add at least one valid email.");
+  if(/\[(Position|Your Name|Phone|LinkedIn)\]/.test($("subject").value+$("body").value)&&!confirm("Your mail still has [placeholders] in it. Send anyway?"))return;
+  if(!cv&&!confirm("No CV attached. Send without a CV?"))return;
+  const dup=list.filter(e=>sentBefore.has(e.toLowerCase()));
+  let msg=`Send ${list.length} separate mail(s) from ${email} with subject:\n"${$("subject").value}"?`;
+  if(dup.length)msg+=`\n\n⚠ ${dup.length} of them were already emailed before.`;
+  if(!confirm(msg))return;
+
+  $("send").disabled=true;$("log").textContent="";$("prog").style.width="0";
+  let ok=0,bad=0;
+  for(let i=0;i<list.length;i++){
+    const to=list[i];
+    $("status").textContent=`Sending ${i+1}/${list.length}…`;
+    try{
+      const r=await call("sendOne",to,$("subject").value,$("body").value,$("name").value.trim(),cv);
+      quota=r.quota;ok++;sentBefore.add(to.toLowerCase());line("ok","✓ sent → "+to);
+    }catch(e){
+      bad++;line("er","✗ failed → "+to+" — "+e.message);
+      if(/limit/i.test(e.message)){line("er","Stopped: daily limit reached.");break}
+    }
+    $("prog").style.width=((i+1)/list.length*100)+"%";renderWho(email);
+    if(i<list.length-1)await sleep(Math.max(0,+$("delay").value)*1000);
+  }
+  $("status").textContent=`Done — sent ${ok}, failed ${bad}`;
+  $("send").disabled=false;updateCount();
+};
+</script></body></html>
