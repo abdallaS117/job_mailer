@@ -15,7 +15,7 @@ Deploy once:
 5. **Deploy → New deployment → Web app**:
    - Execute as: **User accessing the web app**
    - Who has access: **Anyone with a Google account**
-6. Copy the `/exec` URL. Share it directly, or put it in `APP_URL` in `docs/index.html` so
+6. Copy the `/exec` URL. Share it directly, or put it in `APP_URL` in `index.html` so
    https://abdallas117.github.io/job_mailer/ links to it.
 
 To update later: edit the files, then **Deploy → Manage deployments → Edit → Version: New version** (the URL stays the same).
